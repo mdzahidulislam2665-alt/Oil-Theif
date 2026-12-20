@@ -1,0 +1,457 @@
+
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>মেশকাত তেল চোর</title>
+<style>
+*{box-sizing:border-box}
+body{
+ margin:0;background:#101827;color:white;
+ font-family:Arial;text-align:center;overflow:hidden
+}
+h2{margin:9px;color:#ffdb52;font-size:21px}
+canvas{width:100%;height:68vh;display:block;background:#83d5ff}
+button{
+ border:0;border-radius:12px;padding:12px 16px;
+ font-size:16px;font-weight:bold;background:#ffbb32;
+ margin:4px;touch-action:manipulation
+}
+#controls{display:none}
+#message{font-weight:bold;color:#ffe16b;padding:7px}
+</style>
+</head>
+<body>
+
+<h2>🏍️ মেশকাত তেল চোর!</h2>
+<canvas id="game"></canvas>
+<div id="message">জাহিদের বাইকের তেল চুরি করতে এসেছে মেশকাত! 😂</div>
+
+<div id="start">
+<button onclick="startIntro()">▶ গেম শুরু</button>
+</div>
+
+<div id="controls">
+<button onclick="move(-1)">⬅️ বামে</button>
+<button onclick="dash()">⚡ BOOST</button>
+<button onclick="move(1)">ডানে ➡️</button>
+</div>
+
+<button onclick="restart()">🔄 আবার খেলো</button>
+
+<script>
+const c=document.getElementById("game");
+const ctx=c.getContext("2d");
+
+let W,H;
+function resize(){
+ W=c.width=c.clientWidth;
+ H=c.height=c.clientHeight;
+}
+resize();
+window.addEventListener("resize",resize);
+
+let mode="ready";
+let started=0;
+let lane=1,meshLane=1;
+let score=0,speed=5,road=0,boost=0;
+let cars=[],coins=[],bottles=[];
+let collision=0,frame=0;
+let message=document.getElementById("message");
+
+function text(t,x,y,size=18,color="white"){
+ ctx.fillStyle=color;
+ ctx.font="bold "+size+"px Arial";
+ ctx.textAlign="center";
+ ctx.fillText(t,x,y);
+}
+
+function roadX(lane,y){
+ let p=Math.max(0,Math.min(1,(y-H*.27)/(H*.83)));
+ let roadWidth=W*(.13+.75*p);
+ return W/2-roadWidth/2+roadWidth*(lane+.5)/3;
+}
+
+function background(){
+ ctx.fillStyle="#83d5ff";
+ ctx.fillRect(0,0,W,H);
+
+ // দূরের পাহাড়
+ ctx.fillStyle="#80ae75";
+ ctx.beginPath();
+ ctx.moveTo(0,H*.32);
+ ctx.lineTo(W*.2,H*.14);
+ ctx.lineTo(W*.4,H*.32);
+ ctx.lineTo(W*.7,H*.13);
+ ctx.lineTo(W,H*.32);
+ ctx.fill();
+
+ // সবুজ ঘাস
+ ctx.fillStyle="#319447";
+ ctx.fillRect(0,H*.30,W,H*.70);
+
+ // Perspective road
+ let topY=H*.27;
+ let bottomY=H*1.1;
+ let topW=W*.13;
+ let bottomW=W*.88;
+
+ ctx.fillStyle="#414750";
+ ctx.beginPath();
+ ctx.moveTo(W/2-topW/2,topY);
+ ctx.lineTo(W/2+topW/2,topY);
+ ctx.lineTo(W/2+bottomW/2,bottomY);
+ ctx.lineTo(W/2-bottomW/2,bottomY);
+ ctx.closePath();
+ ctx.fill();
+
+ // রাস্তার সীমানা
+ ctx.strokeStyle="white";
+ ctx.lineWidth=4;
+ ctx.beginPath();
+ ctx.moveTo(W/2-topW/2,topY);
+ ctx.lineTo(W/2-bottomW/2,bottomY);
+ ctx.moveTo(W/2+topW/2,topY);
+ ctx.lineTo(W/2+bottomW/2,bottomY);
+ ctx.stroke();
+
+ // লেন মার্কিং
+ for(let i=1;i<=2;i++){
+  let a=W/2-topW/2+topW*i/3;
+  let b=W/2-bottomW/2+bottomW*i/3;
+  ctx.strokeStyle="#fff";
+  ctx.lineWidth=3;
+  ctx.setLineDash([18,25]);
+  ctx.lineDashOffset=-road;
+  ctx.beginPath();
+  ctx.moveTo(a,topY);
+  ctx.lineTo(b,bottomY);
+  ctx.stroke();
+ }
+ ctx.setLineDash([]);
+
+ // রাস্তার পাশের গাছ
+ for(let i=0;i<12;i++){
+  let y=(i*85+road*1.3)%(H+100);
+  let scale=.4+y/H;
+  let x=i%2?W*.06:W*.94;
+
+  ctx.fillStyle="#67452b";
+  ctx.fillRect(x-4*scale,y,8*scale,27*scale);
+
+  ctx.fillStyle="#17652e";
+  ctx.beginPath();
+  ctx.arc(x,y,18*scale,0,Math.PI*2);
+  ctx.fill();
+ }
+}
+
+function bike(x,y){
+ ctx.fillStyle="#111";
+ ctx.beginPath();
+ ctx.arc(x-27,y,15,0,7);
+ ctx.arc(x+27,y,15,0,7);
+ ctx.fill();
+
+ ctx.strokeStyle="#ddd";
+ ctx.lineWidth=5;
+ ctx.beginPath();
+ ctx.moveTo(x-27,y);
+ ctx.lineTo(x-8,y-20);
+ ctx.lineTo(x+27,y);
+ ctx.stroke();
+
+ ctx.fillStyle="#ed3030";
+ ctx.fillRect(x-9,y-34,34,15);
+}
+
+function person(x,y,name,color,t,oil=false){
+ ctx.save();
+ ctx.translate(x,y);
+
+ let swing=Math.sin(t*.014)*10;
+
+ // ছায়া
+ ctx.fillStyle="#0004";
+ ctx.beginPath();
+ ctx.ellipse(0,0,25,7,0,0,7);
+ ctx.fill();
+
+ // দৌড়ানোর পা
+ ctx.strokeStyle="#202b3c";
+ ctx.lineWidth=9;
+ ctx.lineCap="round";
+ ctx.beginPath();
+ ctx.moveTo(-7,-28);
+ ctx.lineTo(-12+swing,-5);
+ ctx.moveTo(7,-28);
+ ctx.lineTo(12-swing,-5);
+ ctx.stroke();
+
+ // জুতা
+ ctx.fillStyle="#171717";
+ ctx.fillRect(-21+swing,-10,14,7);
+ ctx.fillRect(7-swing,-10,14,7);
+
+ // জামা
+ ctx.fillStyle=color;
+ ctx.fillRect(-16,-76,32,48);
+
+ // হাত
+ ctx.strokeStyle="#bd805d";
+ ctx.lineWidth=8;
+ ctx.beginPath();
+ ctx.moveTo(-13,-67);
+ ctx.lineTo(-23+swing,-48);
+ ctx.moveTo(13,-67);
+ ctx.lineTo(23-swing,-48);
+ ctx.stroke();
+
+ // মাথা
+ ctx.fillStyle="#bd805d";
+ ctx.beginPath();
+ ctx.arc(0,-88,14,0,7);
+ ctx.fill();
+
+ // চুল
+ ctx.fillStyle="#171717";
+ ctx.beginPath();
+ ctx.arc(0,-94,13,Math.PI,Math.PI*2);
+ ctx.fill();
+
+ // চোখ
+ ctx.fillStyle="#111";
+ ctx.fillRect(-6,-89,3,3);
+ ctx.fillRect(4,-89,3,3);
+
+ // বাংলা নাম
+ ctx.fillStyle="white";
+ ctx.font="bold 13px Arial";
+ ctx.textAlign="center";
+ ctx.fillText(name,0,-55);
+
+ if(oil){
+  ctx.fillStyle="#e5b52d";
+  ctx.fillRect(20,-75,15,24);
+  ctx.fillStyle="white";
+  ctx.font="bold 8px Arial";
+  ctx.fillText("তেল",27,-60);
+ }
+
+ ctx.restore();
+}
+
+function car(x,y){
+ ctx.save();
+ ctx.translate(x,y);
+
+ ctx.fillStyle="#151923";
+ ctx.fillRect(-25,-39,50,78);
+
+ ctx.fillStyle="#b6e9ff";
+ ctx.fillRect(-19,-27,38,20);
+ ctx.fillRect(-19,9,38,16);
+
+ ctx.fillStyle="#ffed60";
+ ctx.fillRect(-21,-36,10,6);
+ ctx.fillRect(11,-36,10,6);
+
+ ctx.fillStyle="#111";
+ ctx.fillRect(-29,-27,5,15);
+ ctx.fillRect(24,-27,5,15);
+ ctx.fillRect(-29,12,5,15);
+ ctx.fillRect(24,12,5,15);
+
+ ctx.restore();
+}
+
+function coin(x,y){
+ ctx.fillStyle="#ffce25";
+ ctx.beginPath();
+ ctx.arc(x,y,12,0,7);
+ ctx.fill();
+ ctx.strokeStyle="#fff2a5";
+ ctx.lineWidth=3;
+ ctx.stroke();
+ text("★",x,y+5,12,"#845600");
+}
+
+function startIntro(){
+ mode="intro";
+ started=performance.now();
+ document.getElementById("start").style.display="none";
+ message.innerText="মেশকাত চুপিচুপি আসছে...";
+}
+
+function move(d){
+ if(mode!=="play")return;
+ lane=Math.max(0,Math.min(2,lane+d));
+}
+
+function dash(){
+ if(mode==="play")boost=40;
+}
+
+function restart(){
+ mode="ready";
+ lane=1;
+ meshLane=1;
+ score=0;
+ speed=5;
+ road=0;
+ boost=0;
+ cars=[];
+ coins=[];
+ bottles=[];
+ collision=0;
+ frame=0;
+ document.getElementById("start").style.display="block";
+ document.getElementById("controls").style.display="none";
+ message.innerText="আবার শুরু করো! 😂";
+}
+
+function spawn(){
+ cars.push({
+  lane:Math.floor(Math.random()*3),
+  y:-100,hit:false
+ });
+
+ if(Math.random()<.85){
+  coins.push({
+   lane:Math.floor(Math.random()*3),
+   y:-180,taken:false
+  });
+ }
+}
+
+function update(t){
+ ctx.clearRect(0,0,W,H);
+ background();
+
+ if(mode==="ready"){
+  bike(W/2,H*.73);
+  person(W/2,H*.60,"জাহিদ","#1476e8",t);
+  text("তোমার বাইকের তেল সাবধানে রেখো!",W/2,40,15);
+  text("গেম শুরু চাপো",W/2,H*.17,20,"#ffe000");
+ }
+
+ if(mode==="intro"){
+  let s=(t-started)/1000;
+  bike(W/2,H*.73);
+
+  if(s<1.8){
+   person(W*.5,H*.59,"জাহিদ","#1476e8",t);
+   person(W*.15+s*W*.18,H*.59,"মেশকাত","#e52c32",t);
+   text("মেশকাত চুপিচুপি আসছে...",W/2,35);
+  }
+  else if(s<3.6){
+   person(W*.5,H*.59,"জাহিদ","#1476e8",t);
+   person(W*.5,H*.59,"মেশকাত","#e52c32",t,true);
+   text("🛢️ তেল চুরি হয়ে গেল!",W/2,35,20);
+  }
+  else if(s<5.4){
+   person(W*.5,H*.59,"জাহিদ","#1476e8",t);
+   person(W*.5+(s-3.6)*W*.25,H*.48,
+    "মেশকাত","#e52c32",t,true);
+   text("এই! আমার বাইকের তেল!",W/2,35,19);
+  }
+  else{
+   mode="play";
+   document.getElementById("controls").style.display="block";
+   message.innerText="মেশকাতকে ধরো! ⭐ কয়েন সংগ্রহ করো!";
+  }
+ }
+
+ if(mode==="play"){
+  frame++;
+  road+=speed;
+  boost=Math.max(0,boost-1);
+  speed=Math.min(11,speed+.001);
+
+  if(frame%65===0)spawn();
+  if(frame%130===0){
+   meshLane=Math.floor(Math.random()*3);
+  }
+
+  // গাড়ি চলবে
+  cars.forEach(a=>{
+   a.y+=speed*1.65;
+
+   car(roadX(a.lane,a.y),a.y);
+
+   if(!a.hit && a.lane===meshLane &&
+      Math.abs(a.y-H*.48)<38){
+    a.hit=true;
+    collision=40;
+    score+=5;
+
+    bottles.push({
+     x:roadX(meshLane,a.y),
+     y:a.y-25,
+     vy:-5
+    });
+
+    message.innerText="😂 মেশকাত গাড়িতে ধাক্কা খেল!";
+   }
+  });
+
+  // কয়েন সংগ্রহ
+  coins.forEach(a=>{
+   a.y+=speed*1.65;
+
+   if(!a.taken && a.lane===lane &&
+      Math.abs(a.y-H*.79)<27){
+    a.taken=true;
+    score+=10;
+   }
+
+   if(!a.taken){
+    coin(roadX(a.lane,a.y),a.y);
+   }
+  });
+
+  // তেলের বোতল ছিটকে পড়বে
+  bottles.forEach(b=>{
+   b.y+=b.vy;
+   b.vy+=.2;
+   text("🛢️",b.x,b.y,24);
+  });
+
+  // চরিত্র
+  person(roadX(meshLane,H*.48),H*.48,
+    "মেশকাত","#e52c32",t,true);
+
+  person(roadX(lane,H*.79),H*.79,
+    "জাহিদ","#1476e8",t);
+
+  cars=cars.filter(a=>a.y<H+100);
+  coins=coins.filter(a=>a.y<H+100&&!a.taken);
+  bottles=bottles.filter(b=>b.y<H+100);
+
+  if(collision>0){
+   text("💥 ধাক্কা!",W/2,H*.15,22,"#ff3030");
+   collision--;
+  }
+
+  text("⭐ পয়েন্ট: "+score,W/2,25,17);
+  text("⚡ স্পিড: "+speed.toFixed(1),W/2,48,14);
+
+  if(boost>0){
+   text("TURBO BOOST!",W/2,75,15,"#ffe000");
+  }
+ }
+
+ requestAnimationFrame(update);
+}
+
+document.addEventListener("keydown",e=>{
+ if(e.key==="ArrowLeft")move(-1);
+ if(e.key==="ArrowRight")move(1);
+ if(e.code==="Space")dash();
+});
+
+requestAnimationFrame(update);
+</script>
+</body>
+</html>
